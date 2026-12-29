@@ -19,10 +19,14 @@ const versionOf = (text) => Number(text.match(VERSION_RE)?.[1] ?? 0);
 export const GATE_PATH = '.github/native-sim/gate.cjs';
 
 /** Writes the workflow + gate into the project. Returns true if anything changed. */
-export function scaffold(cwd, { force = false } = {}) {
+export function scaffold(cwd, { force = false, framework = 'expo' } = {}) {
   let changed = false;
 
-  for (const [rel, src] of [[WORKFLOW_PATH, 'native-sim.yml'], [GATE_PATH, 'gate.cjs']]) {
+  for (const [rel, src] of [
+    [WORKFLOW_PATH, 'native-sim.yml'], [GATE_PATH, 'gate.cjs'],
+    ['.github/native-sim/rebuild-ios.sh', 'rebuild-ios.sh'],
+    ['.github/native-sim/export-ipa.sh', 'export-ipa.sh'],
+  ]) {
     const dest = join(cwd, rel);
     const template = readFileSync(join(TEMPLATES, src), 'utf8');
     if (existsSync(dest) && !force) {
@@ -48,7 +52,10 @@ export function scaffold(cwd, { force = false } = {}) {
 
   const gitignore = join(cwd, '.gitignore');
   if (!existsSync(gitignore)) {
-    writeFileSync(gitignore, GITIGNORE);
+    // Expo generates ios/; RN and native iOS must commit their Xcode sources.
+    const ignore = framework === 'expo' ? GITIGNORE
+      : GITIGNORE.replace(/^ios\/\r?\n/m, '') + 'build/\nDerivedData/\n.build/\nPods/\nxcuserdata/\n';
+    writeFileSync(gitignore, ignore);
     ok('wrote .gitignore');
     changed = true;
   }
@@ -60,7 +67,7 @@ export async function init(cwd, flags) {
   const project = resolveProject(cwd, flags['project-dir']);
   const framework = flags.framework ?? 'expo';
   assertFrameworkProject(project.directory, framework);
-  const changed = scaffold(cwd, { force: flags.force });
+  const changed = scaffold(cwd, { force: flags.force, framework });
   if (!changed) info('already initialized — nothing to do');
   const option = project.relativePath === '.' ? '' : ` --project-dir "${project.relativePath}"`;
   const frameworkOption = framework === 'expo' ? '' : ` --framework ${framework}`;

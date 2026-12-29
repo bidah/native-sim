@@ -11,7 +11,7 @@ import { bold, dim, cyan } from './lib/ui.js';
 import { commandName, summarizeFlags, track } from './lib/telemetry.js';
 
 const HELP = `
-${bold('native-sim')} — stream an iOS Simulator of your Expo or React Native CLI app from a GitHub Actions runner
+${bold('native-sim')} — stream an iOS Simulator of your Expo, React Native CLI, or native iOS app from a GitHub Actions runner
 
 ${bold('USAGE')}
   native-sim <command> [options]
@@ -27,10 +27,11 @@ ${bold('COMMANDS')}
   turn      Store TURN credentials as repo secrets, for --transport webrtc
 
 ${bold('OPTIONS')} ${dim('(native-sim up)')}
-  --framework <name> expo | react-native                 ${dim('(up/init/doctor; default expo)')}
+  --framework <name> expo | react-native | native        ${dim('(up/init/doctor; default expo)')}
   --project-dir <p> App directory relative to repository root ${dim('(up/init/doctor; default .)')}
-  --dev             Build a Debug development app for local Metro development
+  --dev             Build a Debug app (Expo/React Native can connect to local Metro)
   --dev-url <url>   Expo: dev-client link; React Native: HTTPS Metro tunnel URL
+  --ssh             Open an Upterm SSH session on the runner
   --minutes <n>     How long to hold the stream open        ${dim('default 30, max 350')}
   --device <name>   Simulator device                        ${dim('default "iPhone 17 Pro"')}
   --app-file <p>    Upload a local .app/.tar.gz and run it ${dim('(hosted on this repo)')}
@@ -38,8 +39,9 @@ ${bold('OPTIONS')} ${dim('(native-sim up)')}
   --r2              Host --app-file on Cloudflare R2 instead ${dim('(needs: native-sim r2)')}
   --app <url>       Install an already-built simulator .app from a URL
                     ${dim('no source is pushed; the repo holds only the workflow')}
-  --mode <m>        build | app | go                       ${dim('default build')}
-  --scheme <name>   Xcode scheme                            ${dim('default: generated workspace name')}
+  --mode <m>        build | app | go | ipa                 ${dim('default build')}
+  --no-simulator    Build/download only an unsigned iPhone IPA
+  --scheme <name>   Xcode scheme                            ${dim('default: workspace or project name')}
   --runner <label>  Runner label                            ${dim('default macos-26')}
   --repo <name>     Repo name when creating one
   --transport <t>   http | webrtc                          ${dim('default http; webrtc is paid + no better')}
@@ -50,6 +52,7 @@ ${bold('OPTIONS')} ${dim('(native-sim up)')}
   --agent           Also expose an agent-device proxy so a coding agent can
                     drive the simulator ${dim('(prints the connect command)')}
   --export          Also download the built .app archive ${dim('(--out <dir>)')}
+  --export-ipa      Also build/download an unsigned iPhone IPA ${dim('(Expo/native; --out <dir>)')}
   --no-cache        Force a full native rebuild ${dim('(cache is on by default)')}
   --public          Create the repo public ${dim('(unlimited free macOS minutes)')}
   --message <msg>   Commit message
@@ -58,6 +61,7 @@ ${bold('OPTIONS')} ${dim('(native-sim up)')}
 ${bold('EXAMPLES')}
   ${cyan('native-sim up --public --minutes 45')}
   ${cyan('native-sim up --framework react-native')}
+  ${cyan('native-sim up --framework native --scheme MyApp')}
   ${cyan('native-sim up --project-dir apps/mobile')}
   ${cyan('native-sim up --dev --project-dir apps/mobile')}
   ${cyan('native-sim up --public --agent')}          ${dim('# stream + agent-device control')}
@@ -102,7 +106,10 @@ export function parseArgs(argv) {
       continue;
     }
     if (NEEDS_VALUE.has(key)) {
-      value ??= argv[++i];
+      if (value === undefined) {
+        if (argv[i + 1]?.startsWith('--')) throw new Error(`--${key} needs a value`);
+        value = argv[++i];
+      }
       if (value === undefined) throw new Error(`--${key} needs a value`);
       flags[key] = key === 'minutes' ? Number(value) : value;
       continue;
@@ -147,8 +154,8 @@ async function run(command, flags) {
   }
 
   flags.framework ??= 'expo';
-  if (!['expo', 'react-native'].includes(flags.framework)) {
-    throw new Error(`--framework must be "expo" or "react-native", got "${flags.framework}"`);
+  if (!['expo', 'react-native', 'native'].includes(flags.framework)) {
+    throw new Error(`--framework must be "expo", "react-native", or "native", got "${flags.framework}"`);
   }
 
   if (flags.minutes !== undefined && (!Number.isFinite(flags.minutes) || flags.minutes < 1 || flags.minutes > 350)) {
@@ -160,8 +167,8 @@ async function run(command, flags) {
   if (flags.codec && !['h264', 'mjpeg', 'auto'].includes(flags.codec)) {
     throw new Error(`--codec must be "h264", "mjpeg" or "auto", got "${flags.codec}"`);
   }
-  if (flags.mode && !['build', 'app', 'go'].includes(flags.mode)) {
-    throw new Error(`--mode must be "build", "app" or "go", got "${flags.mode}"`);
+  if (flags.mode && !['build', 'app', 'go', 'ipa'].includes(flags.mode)) {
+    throw new Error(`--mode must be "build", "app", "go", or "ipa", got "${flags.mode}"`);
   }
   if (typeof flags.app === 'string' && !/^https?:\/\//.test(flags.app)) {
     throw new Error(

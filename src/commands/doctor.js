@@ -12,14 +12,16 @@ const WARN = yellow('!');
 export async function doctor(cwd, flags = {}) {
   const checks = [];
   const add = (icon, label, detail) => checks.push(`  ${icon} ${label}${detail ? ` ${dim(detail)}` : ''}`);
+  const framework = flags.framework ?? 'expo';
+  const projectLabel = framework === 'native' ? 'Native iOS project'
+    : framework === 'react-native' ? 'React Native CLI project' : 'Expo project';
 
   try {
     const project = resolveProject(cwd, flags['project-dir']);
-    const framework = flags.framework ?? 'expo';
     const pkg = assertFrameworkProject(project.directory, framework);
-    add(PASS, framework === 'expo' ? 'Expo project' : 'React Native CLI project', pkg.name);
+    add(PASS, projectLabel, pkg.name);
   } catch (err) {
-    add(FAIL, flags.framework === 'react-native' ? 'React Native CLI project' : 'Expo project', err.message.split('\n')[0]);
+    add(FAIL, projectLabel, err.message.split('\n')[0]);
   }
 
   add(has('git') ? PASS : FAIL, 'git');

@@ -1,4 +1,4 @@
-// native-sim-template-version: 18
+// native-sim-template-version: 19
 /**
  * native-sim auth gate.
  *
@@ -15,6 +15,7 @@
  */
 const http = require('node:http');
 const net = require('node:net');
+const { createReadStream, statSync } = require('node:fs');
 
 const TOKEN = process.env.NATIVE_SIM_GATE_TOKEN || '';
 const TARGET_PORT = Number(process.env.NATIVE_SIM_TARGET_PORT || 3200);
@@ -112,6 +113,27 @@ const server = http.createServer((req, res) => {
       location: url.pathname + url.search,
     });
     res.end();
+    return;
+  }
+
+  if (pathnameOf(req) === '/__native-sim/unsigned.ipa') {
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(405, { allow: 'GET, HEAD' }); res.end(); return;
+    }
+    let stat;
+    try { stat = statSync(process.env.NATIVE_SIM_IPA_FILE || ''); } catch {}
+    if (!stat?.isFile()) {
+      res.writeHead(404, { 'cache-control': 'no-store' }); res.end('IPA not ready. Run native-sim-export-ipa in SSH.'); return;
+    }
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream', 'content-length': stat.size,
+      'content-disposition': 'attachment; filename="unsigned.ipa"', 'cache-control': 'no-store',
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    const stream = createReadStream(process.env.NATIVE_SIM_IPA_FILE);
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
     return;
   }
 

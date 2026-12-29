@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, realpathSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync, readdirSync, statSync } from 'node:fs';
 import { join, basename, resolve, relative, isAbsolute, sep } from 'node:path';
 
 /** Throws unless `cwd` looks like an Expo app. */
@@ -11,7 +11,7 @@ export function assertExpoProject(cwd) {
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   if (!deps.expo) {
     throw new Error(
-      `${pkg.name ?? basename(cwd)} has no "expo" dependency. If this is a bare React Native CLI project, use --framework=react-native.`,
+      `${pkg.name ?? basename(cwd)} has no "expo" dependency. Use --framework=react-native for React Native CLI or --framework=native for a SwiftUI/UIKit app.`,
     );
   }
   return pkg;
@@ -34,7 +34,7 @@ export function assertReactNativeProject(cwd) {
 
   const ios = join(cwd, 'ios');
   if (!existsSync(join(ios, 'Podfile'))) {
-    throw new Error('No ios/Podfile found — React Native CLI builds require checked-in iOS native files.');
+    throw new Error('No ios/Podfile found — React Native CLI builds require checked-in iOS native files. For a SwiftUI/UIKit app, use --framework=native.');
   }
   const nativeProject = readdirSync(ios).some((name) =>
     name.endsWith('.xcodeproj') || name.endsWith('.xcworkspace'),
@@ -45,9 +45,32 @@ export function assertReactNativeProject(cwd) {
   return pkg;
 }
 
+/** Validate a checked-in Xcode app without requiring JavaScript or CocoaPods. */
+export function assertNativeProject(cwd) {
+  for (const directory of [join(cwd, 'ios'), cwd]) {
+    if (!existsSync(directory) || !statSync(directory).isDirectory()) continue;
+    const names = readdirSync(directory).sort();
+    const workspaces = names.filter((name) =>
+      name.endsWith('.xcworkspace') && statSync(join(directory, name, 'contents.xcworkspacedata'), { throwIfNoEntry: false })?.isFile(),
+    );
+    const projects = names.filter((name) =>
+      name.endsWith('.xcodeproj') && statSync(join(directory, name, 'project.pbxproj'), { throwIfNoEntry: false })?.isFile(),
+    );
+    const candidates = workspaces.length ? workspaces : projects;
+    if (!candidates.length) continue;
+    if (candidates.length > 1) {
+      throw new Error('Multiple Xcode projects or workspaces found — use --project-dir to select a directory containing one app workspace or project.');
+    }
+    return { name: basename(candidates[0], workspaces.length ? '.xcworkspace' : '.xcodeproj') };
+  }
+  throw new Error('No .xcodeproj or .xcworkspace found in ios/ or the selected project directory — native iOS builds require checked-in Xcode files.');
+}
+
 export function assertFrameworkProject(cwd, framework = 'expo') {
+  if (framework === 'native') return assertNativeProject(cwd);
   if (framework === 'react-native') return assertReactNativeProject(cwd);
-  return assertExpoProject(cwd);
+  if (framework === 'expo') return assertExpoProject(cwd);
+  throw new Error(`Unsupported framework "${framework}" — expected expo, react-native, or native.`);
 }
 
 /** Resolve an app directory without allowing it to escape the repository root. */
@@ -84,6 +107,9 @@ export function resolveProject(cwd, projectDir = '.') {
   const rel = relative(root, directory);
   if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error('--project-dir must stay inside the repository root');
+  }
+  if (!statSync(directory).isDirectory()) {
+    throw new Error('--project-dir must be a directory');
   }
   return { directory, relativePath: rel.split(sep).join('/') || '.' };
 }
