@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Install ZIP extraction tool on Windows
+        if: runner.os == 'Windows'
+        run: choco install unzip --yes --no-progress
       - run: npm test
       - name: Lint workflows
         if: runner.os == 'Linux'

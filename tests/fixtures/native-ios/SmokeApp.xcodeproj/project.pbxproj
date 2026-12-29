@@ -51,7 +51,7 @@
     000000000000000000000052 = {
       isa = XCBuildConfiguration;
       name = Debug;
-      buildSettings = { CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; };
+      buildSettings = { CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; ONLY_ACTIVE_ARCH = YES; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; };
     };
     000000000000000000000053 = {
       isa = XCBuildConfiguration;
