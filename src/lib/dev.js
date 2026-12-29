@@ -17,6 +17,9 @@ export function validateDevUrl(value, mode, framework = 'expo') {
       '--dev-url requires build mode; it cannot be combined with --app, --app-file, --app-release, or --mode go',
     );
   }
+  if (framework === 'native') {
+    throw new Error('--dev-url is only supported for Expo and React Native Metro development. Use --dev for a native iOS Debug build.');
+  }
   try {
     if (typeof value !== 'string' || /\s/.test(value)) throw new Error();
     const link = new URL(value);

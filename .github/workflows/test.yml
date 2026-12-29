@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install ZIP extraction tool on Windows
+        if: runner.os == 'Windows'
+        run: choco install unzip --yes --no-progress
+      - run: npm test
+      - name: Lint workflows
+        if: runner.os == 'Linux'
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= templates/native-sim.yml .github/workflows/test.yml
+
+  ios-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [swiftui-release, swiftui-debug, uikit-release, uikit-debug]
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      DO_NOT_TRACK: '1'
+      RUN_NATIVE_SIM_SMOKE: '1'
+      NATIVE_SIM_SMOKE_CASE: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm run test:ios
+        env:
+          NATIVE_SIM_SMOKE_OUTPUT: ${{ runner.temp }}/native-sim-smoke
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ios-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/native-sim-smoke/evidence
+          if-no-files-found: warn
+          retention-days: 3

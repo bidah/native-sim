@@ -23,8 +23,8 @@ const COMMANDS = new Set(['up', 'init', 'status', 'down', 'doctor', 'upload', 'r
 // signal. Everything else is reported as `true`. A value outside the set (a
 // typo can hold anything) is reported as "other".
 const ENUM_FLAGS = {
-  framework: ['expo', 'react-native'],
-  mode: ['build', 'app', 'go'],
+  framework: ['expo', 'react-native', 'native'],
+  mode: ['build', 'app', 'go', 'ipa'],
   transport: ['http', 'webrtc'],
   codec: ['mjpeg', 'h264', 'auto'],
 };

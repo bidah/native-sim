@@ -17,9 +17,21 @@ const WORKFLOW = 'native-sim.yml';
 export async function up(cwd, flags) {
   const appFile = flags['app-file'];
   const appRelease = flags['app-release'];
-  const mode = flags.app || appFile || appRelease ? 'app' : (flags.mode ?? 'build');
+  const requestedMode = flags.app || appFile || appRelease ? 'app' : (flags.mode ?? 'build');
+  if (flags.simulator === false && ['app', 'go'].includes(requestedMode)) {
+    throw new Error('--no-simulator cannot be combined with prebuilt simulator apps or Expo Go mode.');
+  }
+  const mode = flags.simulator === false ? 'ipa' : requestedMode;
+  const ipaOnly = mode === 'ipa';
+  const exportIpa = Boolean(ipaOnly || flags['export-ipa']);
   const project = resolveProject(cwd, flags['project-dir']);
   const framework = flags.framework ?? 'expo';
+  if (exportIpa && (!['build', 'ipa'].includes(mode) || !['expo', 'native'].includes(framework))) {
+    throw new Error('IPA export requires Expo or native iOS in build or IPA mode.');
+  }
+  if (ipaOnly && (flags.export || flags.agent)) {
+    throw new Error('--mode ipa cannot be combined with simulator export or --agent.');
+  }
   const { enabled: dev, url: devUrl } = resolveDevelopment(flags, mode, framework);
 
   // R2 uploads happen before any git work, so a bad config fails fast rather
@@ -85,7 +97,7 @@ export async function up(cwd, flags) {
   }
 
   // Second push. This one GitHub does scan for workflow files.
-  if (scaffold(cwd) || git.isDirty(cwd)) {
+  if (scaffold(cwd, { framework }) || git.isDirty(cwd)) {
     git.commitAll(cwd, 'native-sim: add simulator streaming workflow');
     git.push(cwd, branch);
     ok('pushed native-sim workflow');
@@ -126,9 +138,11 @@ export async function up(cwd, flags) {
     project_dir: project.relativePath,
     dev: dev ? 'true' : 'false',
     dev_url: devUrl,
+    ssh: flags.ssh ? 'true' : 'false',
     app_url: appUrl,
     app_release_asset: appReleaseAsset,
     export_app: flags.export ? 'true' : 'false',
+    export_ipa: exportIpa ? 'true' : 'false',
     agent_device: flags.agent ? 'true' : 'false',
     agent_device_version: agentDeviceVersion(),
     transport: flags.transport ?? 'http',
@@ -143,7 +157,18 @@ export async function up(cwd, flags) {
 
   const run = await waitForRun(cwd, session);
   ok(`run ${cyan(run.url)}`);
+  if (flags.ssh) {
+    info(`SSH connection command: ${run.url} → Start Upterm SSH session`);
+    if (framework === 'native' && mode === 'build') {
+      console.log(dim('  After connecting, run native-sim-rebuild or native-sim-export-ipa.'));
+    }
+  }
   saveSession(cwd, { session, runId: run.databaseId, sha, repo, context, url: run.url });
+
+  if (ipaOnly) {
+    await exportArtifact(cwd, repo, run.databaseId, session, flags.out ?? cwd, 'ipa');
+    return;
+  }
 
   const base = await waitForStream(cwd, { repo, sha, context, runId: run.databaseId });
   // The runner publishes only the bare tunnel URL; the key never leaves this machine.
@@ -158,12 +183,14 @@ export async function up(cwd, flags) {
   if (devUrl && framework === 'expo') console.log(dim('  Keep local Metro and its tunnel running; the app will connect after installation.'));
   else if (devUrl) console.log(dim('  Keep local Metro and its HTTPS tunnel running; the runner proxies it to the simulator.'));
   else if (dev && framework === 'expo') console.log(dim('  After installation, enter your public Metro URL in the development launcher.'));
-  else if (dev) console.log(dim('  Open the React Native Dev Menu to configure a reachable Metro server.'));
+  else if (dev && framework === 'react-native') console.log(dim('  Open the React Native Dev Menu to configure a reachable Metro server.'));
+  else if (dev) console.log(dim('  Native iOS Debug build selected; source changes require a new build.'));
   console.log('');
 
   if (flags.agent) printAgentConnect(base, gateToken);
 
   if (flags.export) await exportArtifact(cwd, repo, run.databaseId, session, flags.out ?? process.cwd());
+  if (exportIpa) await exportArtifact(cwd, repo, run.databaseId, session, flags.out ?? cwd, 'ipa');
   if (flags.open !== false) openUrl(url);
   return url;
 }
@@ -201,16 +228,16 @@ function printAgentConnect(base, gateToken) {
 }
 
 /** Waits for the build to upload the .app archive, then fetches it. */
-async function exportArtifact(cwd, repo, runId, session, dir) {
-  const name = `native-sim-app-${session}`;
-  const spin = spinner('waiting for the app archive (built after the stream comes up)');
+async function exportArtifact(cwd, repo, runId, session, dir, kind = 'app') {
+  const name = `native-sim-${kind}-${session}`;
+  const spin = spinner(`waiting for the ${kind === 'ipa' ? 'unsigned IPA' : 'app archive'}`);
   try {
     await gh.waitForArtifact(cwd, repo, runId, name);
   } finally {
     spin.stop();
   }
   gh.downloadArtifact(cwd, runId, name, dir);
-  ok(`exported app archive to ${bold(dir)}`);
+  ok(`exported ${kind === 'ipa' ? 'unsigned IPA' : 'app archive'} to ${bold(dir)}`);
 }
 
 /**

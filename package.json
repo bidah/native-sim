@@ -1,10 +1,11 @@
 {
   "name": "native-sim",
   "version": "0.2.2",
-  "description": "Stream a live iOS Simulator of your React Native or Expo app from a GitHub-hosted macOS runner to your browser — and let a coding agent drive it.",
+  "description": "Stream a live iOS Simulator of your Expo, React Native, or native SwiftUI/UIKit app from a GitHub-hosted macOS runner to your browser — and let a coding agent drive it.",
   "keywords": [
     "expo",
     "react-native",
+    "swiftui",
     "ios-simulator",
     "github-actions",
     "simulator",
@@ -16,6 +17,10 @@
   "author": "Rodrigo Figueroa (https://x.com/bidah)",
   "license": "MIT",
   "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:ios": "node tests/ios-smoke.js"
+  },
   "bin": {
     "native-sim": "bin/native-sim.js"
   },

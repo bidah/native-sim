@@ -1,8 +1,8 @@
 # native-sim
 
-Push an Expo app (the default) or a plain React Native CLI app to GitHub, build it
+Push an Expo app (the default), plain React Native CLI app, or native iOS app to GitHub, build it
 on a GitHub-hosted macOS runner, and stream the live iOS Simulator back to your
-browser through [`serve-sim`](https://github.com/bidah/serve-sim), our fork of [expo/serve-sim](https://github.com/expo/serve-sim).
+browser through [`serve-sim`](https://github.com/bidah/serve-sim), the bidah fork. The workflow does not pass `--allow-any-host-when-insecure`.
 
 ```sh
 cd my-expo-app
@@ -10,6 +10,9 @@ native-sim up --public --minutes 45
 
 # Plain React Native CLI project
 native-sim up --framework react-native --public --minutes 45
+
+# Native SwiftUI / UIKit Xcode app
+native-sim up --framework native --scheme MyApp --public --minutes 45
 ```
 
 ```
@@ -28,8 +31,8 @@ native-sim up --framework react-native --public --minutes 45
 
 1. `git init` / commit / push, creating the GitHub repo if there isn't one.
 2. Dispatches `.github/workflows/native-sim.yml` with a session id and a one-time access key.
-3. The runner boots a simulator and builds the selected framework's iOS app: Expo uses `expo prebuild`; React Native CLI uses checked-in iOS files. It installs and launches the app.
-4. `serve-sim --detach` captures the simulator; a small auth gate fronts it; `cloudflared` opens a tunnel.
+3. The runner boots a simulator and builds the selected framework's iOS app: Expo uses `expo prebuild`; React Native CLI and native iOS use checked-in Xcode files. It installs and launches the app.
+4. `serve-sim` captures the simulator; a small auth gate fronts it; `cloudflared` opens a tunnel.
 5. The runner publishes the URL as a **commit status** — the one GitHub surface readable *while a job is still running* (logs and artifacts only land after it ends).
 6. The CLI polls for that status and opens your browser.
 
@@ -57,12 +60,12 @@ already-built app from a repo containing no source, see
 |---|---|---|
 | `--minutes <n>` | `30` | Stream lifetime. Max 350; GitHub kills hosted jobs at 6h. |
 | `--device <name>` | `iPhone 17 Pro` | Falls back to the newest available iPhone. |
-| `--mode <build\|app\|go>` | `build` | `app` installs a prebuilt archive and skips compiling entirely. `go` uses Expo Go — fast, but only for projects without custom native code. |
-| `--framework <name>` | `expo` | `expo` or `react-native`. Expo remains the default. |
+| `--mode <build\|app\|go\|ipa>` | `build` | `app` installs a prebuilt simulator archive; `go` uses Expo Go; `ipa` builds only an unsigned device IPA. |
+| `--framework <name>` | `expo` | `expo`, `react-native`, or `native` (SwiftUI/UIKit). Expo remains the default. |
 | `--project-dir <path>` | `.` | Selected app directory relative to the repository root. Also supported by `init` and `doctor`. |
-| `--dev` | off | Build a Debug app for local Metro development. |
+| `--dev` | off | Build a Debug app. Expo/React Native can connect to local Metro; native iOS needs a rebuild for source changes. |
 | `--dev-url <url>` | off | Expo: full dev-client link. React Native CLI: public HTTPS Metro tunnel URL. Implies `--dev`. |
-| `--scheme <name>` | workspace name | Xcode scheme. |
+| `--scheme <name>` | workspace or project name | Xcode scheme. |
 | `--runner <label>` | `macos-26` | Must be arm64: `serve-sim` ships arm64-only native binaries. `macos-26`/`macos-latest` and `macos-15` are arm64; the `-large`/`-intel` labels are x64 and will not work. |
 | `--codec <c>` | `mjpeg` | `mjpeg` is the only codec that works: `/stream.avcc` (h264) returns `200` and emits zero bytes on GitHub's macOS runners. |
 | `--max-dimension <px>` | `900` | Caps captured width/height. Native (~1206×2622) is far more than the browser displays, and pixels cost encode CPU *and* bandwidth quadratically. `0` keeps native. |
@@ -70,6 +73,9 @@ already-built app from a repo containing no source, see
 | `--quality <n>` | `0.7` | MJPEG quality, 0.05–1. |
 | `--agent` | off | Also expose an [agent-device](#driving-the-simulator-from-a-coding-agent) proxy so a coding agent can drive the simulator. |
 | `--export` | off | Download the built `.app` archive (`--out <dir>`). |
+| `--ssh` | off | Open an Upterm SSH session on the macOS runner, restricted to the GitHub actor. |
+| `--export-ipa` | off | Also build/download an unsigned Release iPhone IPA (Expo/native iOS). |
+| `--no-simulator` | off | Build/download only the unsigned iPhone IPA; equivalent to `--mode ipa`. |
 | `--no-cache` | off | Force a full native rebuild. The build cache is **on by default**; this is an escape hatch for verifying a clean build or a suspected stale cache. |
 | `--public` | off | Create the repo public. **Public repos get unlimited free Actions minutes.** |
 | `--repo <name>` | directory name | Repo name when creating one. |
@@ -80,12 +86,89 @@ already-built app from a repo containing no source, see
 ```sh
 native-sim up
 native-sim up --framework react-native
+native-sim up --framework native --scheme MyApp
 ```
 
 Omitting `--framework` selects Expo. `init` and `doctor` accept the same option
 when validating the selected app. A React Native CLI project must declare
 `react-native` and include its checked-in `ios/Podfile` and Xcode project; Expo
 projects should use the default `--framework expo`.
+
+### Native iOS apps (SwiftUI / UIKit)
+
+Use `--framework native` for a checked-in Xcode application. Neither `package.json`
+nor a Podfile is required. The CLI and runner look in `ios/` first, then the selected
+app directory itself. A valid `.xcworkspace` takes priority over `.xcodeproj` files;
+multiple workspaces, or multiple projects without a workspace, require selecting
+a directory containing one container with `--project-dir`.
+
+```sh
+native-sim doctor --framework native --project-dir apps/MyApp
+native-sim init --framework native --project-dir apps/MyApp
+native-sim up --framework native --project-dir apps/MyApp --scheme MyApp
+native-sim up --framework native --dev --export
+```
+
+Commit the Xcode project, sources, assets, and a shared scheme that builds an iOS
+application for the simulator. If the scheme differs from the workspace/project
+name, pass `--scheme`. Xcode resolves Swift Package Manager dependencies during
+the build; native mode does not install CocoaPods or run custom project generators.
+All iOS compilation runs on GitHub's macOS runner with code signing disabled.
+
+Native mode skips JavaScript dependency installation, Expo prebuild, Metro, and
+JavaScript bundling. `--dev` selects Debug, while `--dev-url` and `--mode go` are
+unsupported. Source changes need another build. Native app caches include every
+tracked file across the repository, Xcode version, and selected scheme, so Swift,
+Objective-C, resources, and local package changes invalidate the cached app.
+`--no-cache`, `--export`, and `--agent` also work with native simulator builds.
+
+### SSH development and unsigned iPhone builds
+
+```powershell
+# From the app repository, using this checkout's CLI:
+bun "D:\RN_Practice\open_source\native-sim\bin\native-sim.js" up --framework native --ssh --minutes 35
+
+# Build a simulator app and download an unsigned device IPA as well:
+native-sim up --framework native --ssh --export-ipa --out ./downloads
+
+# Build only an unsigned device IPA, without booting a simulator:
+native-sim up --framework native --no-simulator --out ./downloads
+```
+
+For SSH, open the GitHub run linked by the CLI and expand **Start Upterm SSH
+session**. Connect using the SSH command printed by that step and a key associated
+with the GitHub account that started the run. The session is restricted to that
+actor. A working SSH session stays open for the configured window even if a later
+build fails. The workflow closes the session when the window ends or the run is
+cancelled.
+
+In a native simulator SSH session, edit the app's source files, then run:
+
+```sh
+native-sim-rebuild
+native-sim-export-ipa
+```
+
+`native-sim-rebuild` uses the selected app directory, scheme, simulator, and build
+configuration, then reinstalls and relaunches the app in the existing preview.
+`native-sim-export-ipa` builds an arm64 Release device app and prints an IPA
+download URL. Open it in the browser already authenticated to the preview. The
+download is available at `/__native-sim/unsigned.ipa` while the runner is alive.
+
+`--export-ipa` downloads the initial device build through a GitHub artifact;
+`--out` selects its destination. `--mode ipa` and `--no-simulator` skip the
+simulator, preview, and tunnel. They support `--ssh` but do not install the
+simulator-specific rebuild shell. Device IPA export supports Expo and native iOS;
+IPA-only mode rejects `--dev`, `--dev-url`, `--agent`, and simulator `--export`.
+Device IPAs are unsigned and need signing before installation on an iPhone.
+
+Existing projects receive workflow template v29 and the two shell helpers on the
+next `up` or `init`. If a customized workflow is preserved, review the generated
+template and use `init --framework native --force` when you want to replace it.
+
+New ignore files keep `ios/` committable for native and React Native projects.
+Existing `.gitignore` files are preserved; make sure yours includes the Xcode
+sources in Git and excludes generated build output.
 
 ## Monorepos
 
@@ -173,6 +256,32 @@ fingerprint moves → full rebuild → new cache entry. Caches are 10 GB/repo an
 after 7 days unused.
 
 Requires no configuration and no agent involvement — it is part of the workflow.
+
+## Testing this repository
+
+Run `npm test` with Node 20 or newer. Tests use Node's built-in test runner and
+temporary fixtures; no npm install, GitHub credentials, or local iOS build is needed.
+Workflow tests execute the generated Bash scripts with mocked Xcode and simulator
+commands. Git and Bash are required; on Windows the tests find Git Bash beside
+Git automatically. Set `NATIVE_SIM_TEST_BASH` to override its executable path.
+
+CI runs the same tests on Linux, Windows, and macOS. The suite covers project
+discovery, CLI initialization and dispatch, doctor output, retries/timeouts,
+Debug configuration, cache invalidation, archive exports, prebuilt installation,
+and Expo/React Native build routing. After workflow edits,
+also run `actionlint -shellcheck= templates/native-sim.yml .github/workflows/test.yml`
+with actionlint 1.7.12 or newer; CI checks this on Linux.
+
+Separate macOS CI jobs run `npm run test:ios` against checked-in SwiftUI and UIKit
+fixtures in Debug and Release. These use real Xcode and Simulator, cover projects
+and workspaces at the root and in `ios/`, link a local Swift package, export and
+reinstall the app, and upload screenshots and logs. The SwiftUI Release job also
+checks an authenticated video frame from serve-sim. This command refuses local
+execution; it requires GitHub Actions on macOS and `RUN_NATIVE_SIM_SMOKE=1`.
+No smoke job publishes a public tunnel or dispatches another workflow.
+
+See [tests/README.md](tests/README.md) for what each test file checks and which
+external behavior remains outside the suite.
 
 ## Running an already-built app
 
